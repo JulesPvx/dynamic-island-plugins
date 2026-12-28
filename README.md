@@ -15,6 +15,7 @@ is merged, and the app offers only what is merged.
 - The file starts with `-- @name`, `-- @description`, `-- @author`, `-- @version` and `-- @access`.
 - `@access` lists only what the plugin uses, with each site by name. `full` and `network` alone are not accepted.
 - Change `@version` with each change. Keep `@name`: the app finds the installed plugin with it.
+- `-- @icon` gives an icon as an SVG, that the app draws in one color. It can go on in the next comments, up to `</svg>`.
 - `-- @api 2` is for a plugin that does not work in an app with an older `island.api`.
 
 `python3 tools/catalog.py` checks all of it (it needs `luac5.2`).
