@@ -12,10 +12,13 @@ import pathlib
 import re
 import subprocess
 import sys
+import xml.etree.ElementTree as ElementTree
 
 PLUGINS = pathlib.Path(__file__).parent.parent / "plugins"
 HEADER = re.compile(r"^--\s*@(\w+)\b(.*)$")
 FILE = re.compile(r"[a-z0-9_]+\.lua")
+MAX_ICON = 16384
+DRAWN = {"svg", "g", "path", "rect", "circle", "ellipse", "line", "polyline", "polygon", "title", "desc"}
 NEEDED = ("name", "description", "author", "version", "access")
 ACCESS = re.compile(
     r"none|battery|fullscreen|location|network:[A-Za-z0-9][A-Za-z0-9.-]*"
@@ -25,15 +28,42 @@ ACCESS = re.compile(
 
 def header(code):
     """As in the app: the comments before any code."""
-    values = []
+    lines = []
     for line in code.decode("utf-8").splitlines():
         line = line.strip()
         if line and not line.startswith("--"):
             break
+        lines.append(line)
+    values = []
+    for index, line in enumerate(lines):
         found = HEADER.match(line)
         if found:
-            values.append((found[1], found[2].strip()))
+            word, value = found[1], found[2].strip()
+            values.append((word, icon(value, lines[index + 1:]) if word == "icon" else value))
     return values
+
+
+def icon(start, following):
+    """An SVG can go on in the next comments, up to its end."""
+    taken = [start]
+    for line in following:
+        if "</svg>" in taken[-1] or not line.startswith("--") or HEADER.match(line):
+            break
+        taken.append(line[2:].strip())
+    return "\n".join(taken).strip() if "</svg>" in taken[-1] else start
+
+
+def icon_error(svg):
+    if len(svg) > MAX_ICON:
+        return f"-- @icon is longer than {MAX_ICON} characters"
+    try:
+        root = ElementTree.fromstring(svg)
+    except ElementTree.ParseError as error:
+        return f"-- @icon is not an SVG: {error}"
+    names = {element.tag.rpartition("}")[2] for element in root.iter()}
+    if root.tag.rpartition("}")[2] != "svg" or names - DRAWN:
+        return f"-- @icon has what the app cannot draw: {', '.join(sorted(names - DRAWN)) or root.tag}"
+    return None
 
 
 def errors_of(path, values, base):
@@ -45,6 +75,9 @@ def errors_of(path, values, base):
             yield f"-- @{word} is missing"
         if len(known.get(word, "")) > 200 and word != "access":
             yield f"-- @{word} is longer than 200 characters"
+    problem = icon_error(known["icon"]) if "icon" in known else None
+    if problem:
+        yield problem
     if not known.get("api", "1").isdigit():
         yield "-- @api is not a number"
     for access in (value for word, value in values if word == "access"):
@@ -80,6 +113,7 @@ def main():
             "author": known.get("author", ""),
             "version": known.get("version", ""),
             "api": int(known["api"]) if known.get("api", "").isdigit() else 1,
+            "icon": known.get("icon", ""),
             "sha256": hashlib.sha256(code).hexdigest(),
         })
     names = [plugin["name"] for plugin in plugins]
