@@ -1,0 +1,37 @@
+name: Publish
+
+# What is on main is what the app offers. The index goes on its own branch, which nobody edits by hand.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: publish
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq lua5.2
+      - name: Write the index
+        run: |
+          mkdir "$RUNNER_TEMP/catalog"
+          python3 tools/catalog.py --index "$GITHUB_SHA" > "$RUNNER_TEMP/catalog/index.json"
+      - name: Push it
+        run: |
+          token=$(git config --get http.https://github.com/.extraheader)
+          cd "$RUNNER_TEMP/catalog"
+          git init -q -b catalog
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git config http.https://github.com/.extraheader "$token"
+          git add index.json
+          git commit -q -m "Index of $GITHUB_SHA"
+          git push -q --force "https://github.com/$GITHUB_REPOSITORY.git" catalog
