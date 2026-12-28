@@ -1,7 +1,7 @@
 -- @name Bus de Laval (TUL)
 -- @description Les prochains bus de l'arrêt le plus proche, en temps réel. Votre position reste sur le téléphone.
 -- @author JulesPvx
--- @version 2.7
+-- @version 2.8
 -- @icon <svg viewBox="0 0 24 24">
 --   <path d="M4 16c0 .88.39 1.67 1 2.22V20c0 .55.45 1 1 1h1c.55 0 1-.45 1-1v-1h8v1c0 .55.45 1 1 1h1c.55 0 1-.45 1-1v-1.78c.61-.55 1-1.34 1-2.22V6c0-3.5-3.58-4-8-4s-8 .5-8 4v10zm3.5 1c-.83 0-1.5-.67-1.5-1.5S6.67 14 7.5 14s1.5.67 1.5 1.5S8.33 17 7.5 17zm9 0c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5zm1.5-6H6V6h12v5z"/>
 -- </svg>
@@ -18,6 +18,9 @@ local DAYS = { "Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi", "Samedi", "Dim
 local MARGIN = 60 -- en mètres, pour ne pas hésiter entre deux arrêts, ni au bord de la distance choisie
 local VAGUE = 500 -- une position moins précise, en mètres, ne dit pas quel arrêt est le plus proche
 local PATIENCE = 120 -- en secondes, sans position avant d'oublier l'arrêt
+local SPEED = 25 -- en mètres par seconde, pour savoir quand relire la position
+local FAR_PAUSE = 600 -- en secondes, sans relire la position
+local SLEEP = 300 -- en secondes, entre deux demandes quand l'écran est éteint
 local COLORS, DIRECTIONS, STOPS -- à la fin du fichier
 
 -- @param days les jours choisis, aucun pour tous
@@ -149,7 +152,8 @@ local stop -- l'arrêt suivi, nil s'il n'y en a pas
 local places -- les arrêts à comparer à la position
 local here -- le plus proche d'entre eux, nil s'ils sont tous trop loin
 local isFar -- loin de tous les arrêts, nil tant que la position n'est pas connue
-local locatedAt = 0
+local locatedAt, nextLocate = 0, 0
+local usedDistance
 local quays -- les quais à suivre, un par sens
 local wanted -- les bus à montrer, par quai
 local buses, asked, nextAsk, nextQuay, shownFrom
@@ -187,10 +191,11 @@ local function useStop(name)
 end
 
 local function readSettings()
+	if settings.distance ~= usedDistance then usedDistance, nextLocate = settings.distance, 0 end
 	local key = tostring(settings.nearest) .. tostring(settings.hideFar) .. settings.stop .. "|" .. table.concat(settings.buses, "|")
 	if key == usedSettings then return end
 	usedSettings = key
-	hiddenUntil, shownFrom, locatedAt = 0, os.time(), 0
+	hiddenUntil, shownFrom, locatedAt, nextLocate = 0, os.time(), 0, 0
 	here, isFar = nil, nil
 	local served, all = placesToWait()
 	places = settings.nearest and served or all
@@ -220,8 +225,14 @@ local function nearestTo(position)
 	return nearest
 end
 
+-- Loin de tout, la position n'est relue qu'après le temps qu'il faut au moins pour arriver.
+local function pauseLocation(position, meters, now)
+	nextLocate = math.min(position.time or now, now) + math.min(meters / SPEED, FAR_PAUSE)
+end
+
 -- Suit l'arrêt le plus proche. @return pourquoi la position manque, ou nil
 local function followPosition(now)
+	if not here and now < nextLocate then return end
 	local position, reason = readPosition()
 	if not position then
 		if here and now > locatedAt + PATIENCE then
@@ -237,14 +248,18 @@ local function followPosition(now)
 	if here and here.distance <= math.min(nearest.distance, limit) + MARGIN then return end
 	local last = here
 	here = nearest.distance <= limit and nearest or nil
+	if not here then pauseLocation(position, nearest.distance - limit, now) end
 	if here ~= last then useStop(here and here.name) end
 end
 
 -- Pour un arrêt fixe : loin de tous les arrêts, par exemple dans une autre ville
 local function isFarAway(now)
+	if isFar and now < nextLocate then return true end
 	local position, reason = readPosition()
 	if position then
-		isFar = nearestTo(position).distance > settings.distance + (isFar == false and MARGIN or 0)
+		local meters = nearestTo(position).distance - settings.distance
+		isFar = meters > (isFar == false and MARGIN or 0)
+		if isFar then pauseLocation(position, meters, now) end
 	elseif reason == "permission" or reason == "off" then
 		-- Sans position, l'arrêt fixe reste affiché.
 		isFar = false
@@ -517,6 +532,13 @@ function getTestActivities()
 	return shown
 end
 
+-- Écran éteint, personne ne regarde : le service est interrogé bien moins souvent.
+local function canAsk(now)
+	if now < nextAsk then return false end
+	-- Les anciennes versions de l'app ne disent pas si l'écran est allumé.
+	return not bridge.isScreenOn or bridge.isScreenOn() or now >= lastAsk + SLEEP
+end
+
 island.every(5, function()
 	readSettings()
 	local now = os.time()
@@ -541,7 +563,7 @@ island.every(5, function()
 		return island.show((messageScreen(place, "Choisissez un autre arrêt dans les réglages")))
 	end
 
-	if now >= nextAsk then
+	if canAsk(now) then
 		local isAnswered = ask(quays[nextQuay])
 		now = os.time()
 		if isAnswered then

@@ -1,7 +1,7 @@
 -- @name Trains
 -- @description Le tableau des départs de la gare où vous êtes, en direct. Votre position reste sur le téléphone.
 -- @author JulesPvx
--- @version 2.3
+-- @version 2.4
 -- @icon <svg viewBox="0 0 24 24">
 --   <path d="M12 2c-4 0-8 .5-8 4v9.5C4 17.43 5.57 19 7.5 19L6 20.5v.5h2.23l2-2H14l2 2h2v-.5L16.5 19c1.93 0 3.5-1.57 3.5-3.5V6c0-3.5-3.58-4-8-4zM7.5 17c-.83 0-1.5-.67-1.5-1.5S6.67 14 7.5 14s1.5.67 1.5 1.5S8.33 17 7.5 17zm3.5-7H6V6h5v4zm2 0V6h5v4h-5zm3.5 7c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5z"/>
 -- </svg>
@@ -22,6 +22,9 @@ local KINDS = { "TGV", "Grande ligne", "TER", "Banlieue", "Tram-train", "Car" }
 local IN_STATION, NEARBY, ALWAYS = "En gare", "À proximité", "Toujours"
 local ON_TOUCH, NEVER = "Au toucher", "Jamais"
 local PATIENCE = 120 -- en secondes, sans position avant d'oublier la gare
+local SPEED = 50 -- en mètres par seconde, pour savoir quand relire la position
+local FAR_PAUSE = 600 -- en secondes, sans relire la position
+local SLEEP = 300 -- en secondes, entre deux demandes quand l'écran est éteint
 local STATIONS -- à la fin du fichier
 
 -- Les couleurs des tableaux des gares, bleu pour les départs et vert pour les arrivées, ou celles de l'île
@@ -154,7 +157,8 @@ end
 local station -- la gare montrée, nil s'il n'y en a pas
 local distance -- jusqu'à elle, en mètres, nil sans position
 local nearby, nearbySince -- la gare où l'on vient d'arriver
-local locatedAt = 0
+local locatedAt, nextLocate = 0, 0
+local usedReach
 local lastPosition, lastNearest
 local requests -- les codes à demander, en plusieurs fois s'il y en a trop
 local destinations -- celles qui comptent, par code
@@ -207,10 +211,12 @@ local function useStation(place)
 end
 
 local function readSettings()
+	local chosenReach = settings.radius .. "|" .. settings.distance
+	if chosenReach ~= usedReach then usedReach, nextLocate = chosenReach, 0 end
 	local key = tostring(settings.nearest) .. settings.station .. settings.where .. "|" .. table.concat(settings.destinations, "|")
 	if key == usedSettings then return end
 	usedSettings = key
-	hiddenUntil, shownFrom, locatedAt = 0, os.time(), 0
+	hiddenUntil, shownFrom, locatedAt, nextLocate = 0, os.time(), 0, 0
 	lastPosition, nearby = nil, nil
 	readStations()
 	useStation(nil)
@@ -250,6 +256,11 @@ local function nearestTo(position)
 	return lastNearest
 end
 
+-- Loin de tout, la position n'est relue qu'après le temps qu'il faut au moins pour arriver.
+local function pauseLocation(position, meters, now)
+	nextLocate = math.min(position.time or now, now) + math.min(meters / SPEED, FAR_PAUSE)
+end
+
 -- Trouve la gare à montrer. @return pourquoi la position manque, ou nil
 local function locate(now)
 	local fixed = not settings.nearest and placeByName[settings.station] or nil
@@ -258,6 +269,7 @@ local function locate(now)
 		return nil
 	end
 
+	if not station and now < nextLocate then return end
 	local position, reason = readPosition()
 	if not position then
 		if station and now > locatedAt + PATIENCE then useStation(nil) end
@@ -274,6 +286,7 @@ local function locate(now)
 	end
 	if length > limit then
 		nearby = nil
+		pauseLocation(position, length - limit, now)
 		if station then useStation(nil) end
 		return
 	end
@@ -1006,6 +1019,13 @@ function getTestActivities()
 	return shown
 end
 
+-- Écran éteint, personne ne regarde : le service est interrogé bien moins souvent.
+local function canAsk(now)
+	if now < nextAsk then return false end
+	-- Les anciennes versions de l'app ne disent pas si l'écran est allumé.
+	return not bridge.isScreenOn or bridge.isScreenOn() or now >= lastAsk + SLEEP
+end
+
 island.every(5, function()
 	readSettings()
 	local now = os.time()
@@ -1027,7 +1047,7 @@ island.every(5, function()
 		return hide()
 	end
 
-	if now >= nextAsk then
+	if canAsk(now) then
 		ask()
 		now = os.time()
 		-- Moins souvent tant qu'aucun train n'approche.
