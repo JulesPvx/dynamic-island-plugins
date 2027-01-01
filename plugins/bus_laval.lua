@@ -1,7 +1,7 @@
 -- @name Bus de Laval (TUL)
 -- @description Les prochains bus de l'arrêt le plus proche, en temps réel. Votre position reste sur le téléphone.
 -- @author JulesPvx
--- @version 2.8
+-- @version 2.9
 -- @icon <svg viewBox="0 0 24 24">
 --   <path d="M4 16c0 .88.39 1.67 1 2.22V20c0 .55.45 1 1 1h1c.55 0 1-.45 1-1v-1h8v1c0 .55.45 1 1 1h1c.55 0 1-.45 1-1v-1.78c.61-.55 1-1.34 1-2.22V6c0-3.5-3.58-4-8-4s-8 .5-8 4v10zm3.5 1c-.83 0-1.5-.67-1.5-1.5S6.67 14 7.5 14s1.5.67 1.5 1.5S8.33 17 7.5 17zm9 0c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5zm1.5-6H6V6h12v5z"/>
 -- </svg>
@@ -18,6 +18,9 @@ local DAYS = { "Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi", "Samedi", "Dim
 local MARGIN = 60 -- en mètres, pour ne pas hésiter entre deux arrêts, ni au bord de la distance choisie
 local VAGUE = 500 -- une position moins précise, en mètres, ne dit pas quel arrêt est le plus proche
 local PATIENCE = 120 -- en secondes, sans position avant d'oublier l'arrêt
+local QUIET = 15 * 60 -- en secondes, sans revenir à un arrêt où aucun bus n'est annoncé
+local MAX_QUIET = 4 -- arrêts sans bus, avant de ne plus en essayer d'autres
+local NEIGHBOUR = 400 -- en mètres, jusqu'à un autre arrêt quand rien n'est masqué loin des arrêts
 local SPEED = 25 -- en mètres par seconde, pour savoir quand relire la position
 local FAR_PAUSE = 600 -- en secondes, sans relire la position
 local SLEEP = 300 -- en secondes, entre deux demandes quand l'écran est éteint
@@ -151,12 +154,14 @@ end
 local stop -- l'arrêt suivi, nil s'il n'y en a pas
 local places -- les arrêts à comparer à la position
 local here -- le plus proche d'entre eux, nil s'ils sont tous trop loin
+local quietUntil = {} -- par nom, les arrêts sans bus annoncé
 local isFar -- loin de tous les arrêts, nil tant que la position n'est pas connue
 local locatedAt, nextLocate = 0, 0
 local usedDistance
 local quays -- les quais à suivre, un par sens
 local wanted -- les bus à montrer, par quai
 local buses, asked, nextAsk, nextQuay, shownFrom
+local hadBuses = false -- à la dernière réponse de cet arrêt
 local lastAsk = 0
 local usedSettings
 local takesAll -- aucun bus choisi
@@ -164,7 +169,7 @@ local hiddenUntil = 0
 
 local function useStop(name)
 	stop, quays, wanted = name, {}, {}
-	buses, asked, nextQuay = {}, 0, 1
+	buses, asked, nextQuay, hadBuses = {}, 0, 1, false
 	-- Un nouvel arrêt attend son tour comme les autres.
 	nextAsk = lastAsk + PAUSE
 	if not stop then return end
@@ -196,7 +201,7 @@ local function readSettings()
 	if key == usedSettings then return end
 	usedSettings = key
 	hiddenUntil, shownFrom, locatedAt, nextLocate = 0, os.time(), 0, 0
-	here, isFar = nil, nil
+	here, isFar, quietUntil = nil, nil, {}
 	local served, all = placesToWait()
 	places = settings.nearest and served or all
 	useStop(not settings.nearest and settings.stop or nil)
@@ -225,6 +230,26 @@ local function nearestTo(position)
 	return nearest
 end
 
+local function isQuiet(place, now) return now < (quietUntil[place.name] or 0) end
+
+-- L'arrêt le plus proche où des bus peuvent venir : une place peut en avoir plusieurs, dont un sans bus.
+-- @return le plus proche de tous quand ses voisins n'ont pas de bus non plus
+local function usefulNear(nearest, now)
+	if not isQuiet(nearest, now) then return nearest end
+	local reach = settings.hideFar and settings.distance or nearest.distance + NEIGHBOUR
+	local best, count = nil, 0
+	for _, place in ipairs(places) do
+		if place.distance <= reach then
+			if isQuiet(place, now) then
+				count = count + 1
+			elseif not best or place.distance < best.distance then
+				best = place
+			end
+		end
+	end
+	return count < MAX_QUIET and best or nearest
+end
+
 -- Loin de tout, la position n'est relue qu'après le temps qu'il faut au moins pour arriver.
 local function pauseLocation(position, meters, now)
 	nextLocate = math.min(position.time or now, now) + math.min(meters / SPEED, FAR_PAUSE)
@@ -243,9 +268,10 @@ local function followPosition(now)
 	end
 
 	locatedAt = now
-	local nearest = nearestTo(position)
+	local nearest = usefulNear(nearestTo(position), now)
 	local limit = settings.hideFar and settings.distance or math.huge
-	if here and here.distance <= math.min(nearest.distance, limit) + MARGIN then return end
+	local isUseful = here and (not isQuiet(here, now) or isQuiet(nearest, now))
+	if isUseful and here.distance <= math.min(nearest.distance, limit) + MARGIN then return end
 	local last = here
 	here = nearest.distance <= limit and nearest or nil
 	if not here then pauseLocation(position, nearest.distance - limit, now) end
@@ -571,8 +597,16 @@ island.every(5, function()
 			nextQuay = nextQuay % #quays + 1
 		end
 		-- Moins souvent tant qu'aucun bus n'est en route.
-		local isCalm = asked >= #quays and #nextBuses(now) == 0
-		nextAsk = now + (isCalm and 90 or PAUSE)
+		local hasBuses = #nextBuses(now) > 0
+		local isCalm = asked >= #quays and not hasBuses
+		nextAsk = now + (isCalm and not hadBuses and 90 or PAUSE)
+		if hasBuses then
+			hadBuses, quietUntil[stop] = true, nil
+		elseif isCalm and isAnswered then
+			-- Une réponse vide juste après des bus peut être une erreur du service : une autre le dira.
+			if not hadBuses and not isQuiet(place, now) then quietUntil[stop] = now + QUIET end
+			hadBuses = false
+		end
 	end
 
 	local all = nextBuses(now)
