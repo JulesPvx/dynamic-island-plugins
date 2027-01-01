@@ -1,0 +1,25 @@
+{
+ "commit": "9b8bd3c7daa61fe356a53140a6cc38d42abc5fec",
+ "plugins": [
+  {
+   "file": "bus_laval.lua",
+   "name": "Bus de Laval (TUL)",
+   "description": "Les prochains bus de l'arrêt le plus proche, en temps réel. Votre position reste sur le téléphone.",
+   "author": "JulesPvx",
+   "version": "2.9",
+   "api": 1,
+   "icon": "<svg viewBox=\"0 0 24 24\">\n<path d=\"M4 16c0 .88.39 1.67 1 2.22V20c0 .55.45 1 1 1h1c.55 0 1-.45 1-1v-1h8v1c0 .55.45 1 1 1h1c.55 0 1-.45 1-1v-1.78c.61-.55 1-1.34 1-2.22V6c0-3.5-3.58-4-8-4s-8 .5-8 4v10zm3.5 1c-.83 0-1.5-.67-1.5-1.5S6.67 14 7.5 14s1.5.67 1.5 1.5S8.33 17 7.5 17zm9 0c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5zm1.5-6H6V6h12v5z\"/>\n</svg>",
+   "sha256": "bb35ce052f52f9fe47c318a2f68ace72d69e1d087bdc5e2a517d22cb9664f94a"
+  },
+  {
+   "file": "trains.lua",
+   "name": "Trains",
+   "description": "Le tableau des départs de la gare où vous êtes, en direct. Votre position reste sur le téléphone.",
+   "author": "JulesPvx",
+   "version": "2.4",
+   "api": 1,
+   "icon": "<svg viewBox=\"0 0 24 24\">\n<path d=\"M12 2c-4 0-8 .5-8 4v9.5C4 17.43 5.57 19 7.5 19L6 20.5v.5h2.23l2-2H14l2 2h2v-.5L16.5 19c1.93 0 3.5-1.57 3.5-3.5V6c0-3.5-3.58-4-8-4zM7.5 17c-.83 0-1.5-.67-1.5-1.5S6.67 14 7.5 14s1.5.67 1.5 1.5S8.33 17 7.5 17zm3.5-7H6V6h5v4zm2 0V6h5v4h-5zm3.5 7c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5z\"/>\n</svg>",
+   "sha256": "2b9f7933e12d24f6e89fb748869dd7d9f29dfa5efc96b2db3ea4be1ee3034818"
+  }
+ ]
+}
